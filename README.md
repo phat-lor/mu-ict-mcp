@@ -6,6 +6,8 @@
 # MU ICT MCP
 
 [![npm](https://img.shields.io/npm/v/mu-ict-mcp)](https://www.npmjs.com/package/mu-ict-mcp)
+[![MCP Registry](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fregistry.modelcontextprotocol.io%2Fv0%2Fservers%3Fsearch%3Dio.github.phat-lor%2Fmu-ict-mcp&query=%24.servers%5B0%5D.server.version&label=MCP%20Registry&prefix=v&color=blue)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.phat-lor/mu-ict-mcp)
+[![Node](https://img.shields.io/node/v/mu-ict-mcp)](https://nodejs.org)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 MU ICT MCP lets your AI tool read your Mahidol ICT student accounts: timetable, grades and GPA, curriculum progress, exams, MyCourses assignments, attendance, course files, registration, invoices and more. It is an unofficial MCP server that runs on your own computer, signs in with your own account, and only reads. Ask "What's due this week, and am I at risk anywhere?" and your AI looks it up instead of guessing.
