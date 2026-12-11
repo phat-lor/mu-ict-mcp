@@ -1,0 +1,72 @@
+{
+  "name": "mu-ict-mcp",
+  "version": "0.1.0",
+  "description": "Unofficial MCP server for Mahidol University ICT students: portal, MyCourses, grades, timetable, exams, registration and more",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "mahidol",
+    "mahidol-university",
+    "muict",
+    "moodle",
+    "claude",
+    "ai-agent",
+    "student"
+  ],
+  "license": "Apache-2.0",
+  "author": "Pat (https://patna.win)",
+  "homepage": "https://mu-ict-mcp.patna.win",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/phat-lor/mu-ict-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/phat-lor/mu-ict-mcp/issues"
+  },
+  "mcpName": "io.github.phat-lor/mu-ict-mcp",
+  "type": "module",
+  "engines": {
+    "node": ">=22.20"
+  },
+  "bin": {
+    "mu-ict-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node -e \"require('node:fs').cpSync('ui-dist','dist/ui',{recursive:true})\"",
+    "test": "node --test test/",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.11",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@napi-rs/keyring": "2.1.2",
+    "add-mcp": "2.6.1",
+    "ajv": "8.20.0",
+    "dom-serializer": "3.2.0",
+    "domhandler": "6.0.1",
+    "domutils": "4.1.2",
+    "env-paths": "4.0.0",
+    "hono": "4.13.24",
+    "htmlparser2": "12.0.0",
+    "ink": "8.0.0",
+    "open": "11.0.4",
+    "react": "19.3.1",
+    "tough-cookie": "6.1.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "ink-testing-library": "4.0.0",
+    "typescript": "7.0.2"
+  }
+}
