@@ -4,6 +4,7 @@ import { findAll, findOne, textContent } from "domutils";
 import { Parser, parseDocument } from "htmlparser2";
 import { z } from "zod";
 import { clean } from "../html.ts";
+import { facultyCalendar } from "./faculty-calendar.ts";
 import type { Operation } from "../types.ts";
 
 // Public (no sign-in) operations: the faculty WordPress sites (www.ict, EN and TH installs),
@@ -927,4 +928,4 @@ const search: Operation<{ query: string; site: "www" | "news"; lang: "en" | "th"
   text: (o: SearchOutput) => (o.results.length ? o.results.map((h) => `${h.title} (${h.subtype})\n  ${h.url}`).join("\n") : "No results."),
 };
 
-export const operations: Operation[] = [staff, lecturer, studyPlan, internships, events, search];
+export const operations: Operation[] = [staff, lecturer, studyPlan, internships, events, search, facultyCalendar(publicGet)];

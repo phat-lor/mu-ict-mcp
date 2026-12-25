@@ -65,7 +65,7 @@ No browser, or set up over SSH? Press Enter at the prompt to run the same steps 
 
 Your AI tool starts `mu-ict-mcp` on your computer over stdio. It signs in once through Mahidol's single sign-on (AD FS) and reuses that sign-in for all 7 ICT services. Instead of dozens of tools, your AI sees four:
 
-- `mu_search` finds the operation that answers a question, from a catalog of 33 built-in operations plus up to 383 MyCourses (Moodle) web-service functions, 254 of them reads that `mu_call` runs today.
+- `mu_search` finds the operation that answers a question, from the built-in catalog and the MyCourses (Moodle) functions granted to your account and permitted by the gateway.
 - `mu_describe` explains one operation: what it returns, how to read it, its input schema and its gotchas.
 - `mu_call` runs a read operation and returns your data as JSON.
 - `mu_status` checks the sign-in to every enabled service and reports each one's state.
@@ -82,6 +82,7 @@ For "Am I missing too many classes?", the AI searches for `attendance`, reads th
 | Ask | Operation |
 |---|---|
 | When and where are my classes this week? | `portal.timetable` |
+| Published class schedules, registration deadlines and exam windows | `public.faculty_calendar` (selected 2/2026 rows and faculty document discovery) |
 | When are exams and holidays this semester? | `portal.calendar` |
 | What's due, and what's overdue but still submittable? | `mycourses.assignments` |
 | Was I present or absent in ITLG221? | `mycourses.attendance` |
