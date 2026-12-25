@@ -4,7 +4,8 @@ import { findAll, findOne, getAttributeValue, textContent } from "domutils";
 import { z } from "zod";
 import type { Page } from "../../auth/sso.ts";
 import { courseRows, enrolled as enrolledCourses } from "../mycourses.ts";
-import { parseSemester, semesterInput, semesterLabel } from "../semester.ts";
+import { loadStudyPlan, type StudyPlanOutput } from "./public.ts";
+import { newestSemester, parseSemester, semesterInput, semesterLabel } from "../semester.ts";
 import { courseCode, unknownCourse } from "../course.ts";
 import { clean, hasClass, monthIndex } from "../html.ts";
 import type { Context, Operation } from "../types.ts";
@@ -44,19 +45,27 @@ async function enrolled(ctx: Context, classification: "inprogress" | "all"): Pro
 /** Credit courses of a semester (default: the current one), optionally one course by code or id. */
 async function creditCourses(ctx: Context, opts: { course?: string; semester?: string }): Promise<{ semester: string; courses: CourseRow[] }> {
   const inprogress = await enrolled(ctx, "inprogress");
-  const current = inprogress.flatMap((c) => (c.semester ? [c.semester.code] : [])).sort().at(-1) ?? null;
+  const current = newestSemester(inprogress.flatMap((c) => (c.semester ? [c.semester.code] : []))) ?? null;
   // The teaching semester is the newest NNN_ prefix of in-progress courses.
   const semester = parseSemester(opts.semester ?? "current", { teaching: current });
   const pool = semester === current ? inprogress : await enrolled(ctx, "all");
   let courses = pool.filter((c) => c.semester?.code === semester);
-  if (courses.length === 0) {
-    throw new Error(
-      `MyCourses lists no courses for semester ${semesterLabel(semester)} (${semester}). ` +
-        "It removes enrolments after each semester and adds the next one's late, so only the current semester is usually there.",
-    );
-  }
-  if (opts.course) courses = [pickCourse(courses, opts.course)];
+  if (courses.length && opts.course) courses = [pickCourse(courses, opts.course)];
   return { semester, courses };
+}
+
+const availabilityFields = {
+  availability: z.enum(["listed", "not_listed"]),
+  note: z.string().optional(),
+};
+
+function availability(sem: { semester: string; courses: CourseRow[] }) {
+  const semester = { code: sem.semester, label: semesterLabel(sem.semester) };
+  if (sem.courses.length) return { semester, availability: "listed" as const };
+  return {
+    semester, availability: "not_listed" as const,
+    note: `MyCourses lists no courses for ${semester.label}. Enrollments can appear late or disappear after term. Courses and work are unconfirmed.`,
+  };
 }
 
 function pickCourse(courses: CourseRow[], want: string): CourseRow {
@@ -126,6 +135,13 @@ const Outline = z.object({
     .nullable()
     .describe('From "3 (3-0-6)": credits (lecture-lab-self-study hours per week)'),
   prerequisite: z.string().nullable(),
+  prerequisiteState: z.enum(["unspecified", "none", "reported"]),
+  prerequisiteSource: z.literal("mycourses.course_outline"),
+  comparison: z.object({
+    source: z.literal("public.study_plan"), curriculum: z.string(), url: z.string(), modified: z.string(),
+    prerequisites: z.array(z.string()),
+    state: z.enum(["consistent_codes", "review", "no_plan_match", "unspecified"]),
+  }).optional(),
   type: z.string().nullable(),
   year: z.string().nullable().describe("Curriculum year of study"),
   semester: z.string().nullable().describe("Curriculum semester (1, 2 or 3)"),
@@ -147,6 +163,8 @@ const Outline = z.object({
 });
 export type Outline = z.infer<typeof Outline>;
 const OutlineOutput = z.object({
+  ...availabilityFields,
+  comparisonNote: z.string().optional(),
   semester: z.object({ code: z.string(), label: z.string() }),
   courses: z.array(Outline),
   errors: z.array(z.object({ code: z.string(), error: z.string() })),
@@ -207,11 +225,14 @@ export function parseOutlinePage(page: Page, course: { courseId: number; code: s
     if (name && !instructors.has(key)) instructors.set(key, { name, email });
   }
 
+  const prerequisite = text("prerequisite");
   return {
     ...course,
     title: text("course title"),
     credits: cm ? { total: Number(cm[1]), lecture: Number(cm[2]), lab: Number(cm[3]), selfStudy: Number(cm[4]) } : null,
-    prerequisite: text("prerequisite"),
+    prerequisite,
+    prerequisiteSource: "mycourses.course_outline",
+    prerequisiteState: !prerequisite ? "unspecified" : /^(none|no prerequisites?|ไม่มี)$/i.test(prerequisite) ? "none" : "reported",
     type: text("type of course"),
     year: text("year"),
     semester: text("semester"),
@@ -238,7 +259,17 @@ export function parseOutlinePage(page: Page, course: { courseId: number; code: s
   };
 }
 
-const courseOutline: Operation<{ course?: string; semester: string }> = {
+export function comparePrerequisites(course: Outline, plan: StudyPlanOutput): NonNullable<Outline["comparison"]> {
+  const matches = plan.rows.filter(r => r.code === course.code);
+  const prerequisites = [...new Set(matches.flatMap(r => r.prerequisites))].sort();
+  const codes = [...new Set((course.prerequisite?.match(/[A-Z]{4}[ -]?\d{3}/gi) ?? []).map(courseCode))].sort();
+  const state = !matches.length ? "no_plan_match"
+    : !prerequisites.length && course.prerequisiteState !== "reported" ? "unspecified"
+    : codes.length && codes.join() === prerequisites.join() ? "consistent_codes" : "review";
+  return { source: "public.study_plan", curriculum: plan.curriculum, url: plan.url, modified: plan.modified, prerequisites, state };
+}
+
+const courseOutline: Operation<{ course?: string; semester: string; comparePlan?: boolean }> = {
   id: "mycourses.course_outline",
   platform: PLATFORM,
   service: PLATFORM,
@@ -248,6 +279,7 @@ const courseOutline: Operation<{ course?: string; semester: string }> = {
   input: {
     type: "object",
     properties: {
+      comparePlan: { type: "boolean", default: false, description: "Compare with the 2023 ICT public plan (ID66 onward). Does not establish eligibility." },
       course: { type: "string", description: 'Course code such as "ITCS214", or a MyCourses course id. Omit for every credit course of the semester.' },
       semester: { ...semesterInput({ note: '"current" is the newest NNN_ prefix of in-progress courses. MyCourses usually holds only the current one' }), default: "current" },
     },
@@ -255,6 +287,8 @@ const courseOutline: Operation<{ course?: string; semester: string }> = {
   },
   output: z.toJSONSchema(OutlineOutput),
   docs: `Course details from MyCourses' custom ICT page \`/course/clo.php?id=<courseid>\` ("Course Details & CLOs" button on each course page). HTML only, no web-service equivalent; values come from the faculty's curriculum system.
+
+When availability is not_listed the term cannot be checked. Blank or dash prerequisites mean unspecified. Explicit none is distinct. Set comparePlan to compare codes with the public ID66+ plan when enabled. A review flag means the sources need reconciliation. Matching codes alone cannot establish eligibility.
 
 **Returns** per course: \`title\`, \`credits\` parsed from "3 (3-0-6)" (total, lecture, lab and self-study hours a week), \`prerequisite\` (null when "-"), \`type\` (e.g. "Fundamental and Infrastructure"), curriculum \`year\` and \`semester\`, \`description\`, \`clos\` (\`CLO1\` …), \`instructors\` (title + name and email, de-duplicated: the page repeats each instructor once per section), \`schedule\` (one entry per meeting slot: \`section\`, \`day\` MON–SUN, \`start\`/\`end\` in 24 h, \`room\`, and the raw \`text\`), \`updatedOn\` and \`validUntil\` (YYYY-MM-DD). Courses whose page failed are in \`errors\`; the others are still returned.
 
@@ -270,9 +304,9 @@ const courseOutline: Operation<{ course?: string; semester: string }> = {
 
 **Example:** \`{"course": "ITCS214"}\`.`,
   examples: [{ course: "ITCS214", semester: "current" }],
-  async run(ctx, { course, semester }) {
+  async run(ctx, { course, semester, comparePlan }) {
     const sem = await creditCourses(ctx, { course, semester });
-    const out: OutlineOutput = { semester: { code: sem.semester, label: semesterLabel(sem.semester) }, courses: [], errors: [] };
+    const out: OutlineOutput = { ...availability(sem), courses: [], errors: [] };
     const results = await mapLimit(sem.courses, 4, async (c) => {
       try {
         return parseOutlinePage(await getPage(ctx, `/course/clo.php?id=${c.id}`), { courseId: c.id, code: c.code! });
@@ -285,13 +319,28 @@ const courseOutline: Operation<{ course?: string; semester: string }> = {
       if ("error" in r) out.errors.push(r);
       else out.courses.push(r);
     }
+    if (comparePlan && out.courses.length) {
+      if (ctx.config.advanced?.public === false) out.comparisonNote = "Public faculty access is disabled.";
+      else {
+        try {
+          const plan = await loadStudyPlan("en");
+          for (const row of out.courses) row.comparison = comparePrerequisites(row, plan);
+        } catch {
+          out.comparisonNote = "Public study plan unavailable. Confirm prerequisites with the faculty.";
+        }
+      }
+    }
     return out;
   },
   text: (out: OutlineOutput) =>
     [
+      ...(out.note ? [out.note] : []),
+      ...(out.comparisonNote ? [out.comparisonNote] : []),
       ...out.courses.map((c) =>
         [
           `${c.code} ${c.title ?? ""}${c.credits ? ` · ${c.credits.total} credits (${c.credits.lecture}-${c.credits.lab}-${c.credits.selfStudy})` : ""}`,
+          "  Outline prerequisite: " + (c.prerequisite ?? "unspecified"),
+          ...(c.comparison ? [`  ${c.comparison.curriculum}: ${c.comparison.prerequisites.join(", ") || "no codes listed"} [${c.comparison.state}]`] : []),
           ...c.instructors.map((i) => `  Instructor: ${i.name}${i.email ? ` <${i.email}>` : ""}`),
           ...c.schedule.map((s) => `  Section ${s.section}: ${s.text}`),
           ...c.clos.map((l) => `  ${l.id}: ${l.text}`),
@@ -506,6 +555,9 @@ const AssignmentRow = z.object({
 });
 type AssignmentRow = z.infer<typeof AssignmentRow>;
 const AssignmentsOutput = z.object({
+  ...availabilityFields,
+  timelineComplete: z.boolean().nullable().describe("null when no lookup was needed or possible"),
+  timelineWarning: z.string().optional(),
   semester: z.object({ code: z.string(), label: z.string() }),
   now: z.string(),
   counts: z.record(z.string(), z.number().int()),
@@ -514,7 +566,8 @@ const AssignmentsOutput = z.object({
 type AssignmentsOutput = z.infer<typeof AssignmentsOutput>;
 
 const cmidOf = (url?: string) => {
-  const id = url ? new URL(url).searchParams.get("id") : null;
+  const base = "https://example.invalid";
+  const id = url && URL.canParse(url, base) ? new URL(url, base).searchParams.get("id") : null;
   return id ? Number(id) : null;
 };
 
@@ -585,6 +638,8 @@ const assignments: Operation<{ course?: string; semester: string; show: "all" | 
   output: z.toJSONSchema(AssignmentsOutput),
   docs: `Every assignment of the semester's credit courses with the student's own state, built from three Moodle read functions: \`mod_assign_get_assignments\` (dates and settings), \`mod_assign_get_submission_status\` per assignment (by **instance id**, not cmid) and the dashboard timeline \`core_calendar_get_action_events_by_timesort\` (group overrides). Sorted by effective due time.
 
+If availability is not_listed, the term is unavailable and an empty result cannot establish that nothing is due. If timelineComplete is false, assignment base dates may be missing overrides. Confirm them in MyCourses.
+
 **Returns** per assignment: \`cmid\` (the id in \`/mod/assign/view.php?id=\`) and \`assignId\` (the instance id \`mod_assign_*\` functions want), \`opens\`, \`due\`, \`cutoff\`, \`gradingDue\` as ISO times in +07:00, \`status\`, \`standing\`, \`lastModified\`, \`late\`, number of submitted \`files\`, \`graded\` and \`grade\` (as Moodle shows it, e.g. "85.00 / 100.00"). \`counts\` tallies the standings.
 
 **Standing**
@@ -611,6 +666,9 @@ const assignments: Operation<{ course?: string; semester: string; show: "all" | 
   examples: [{ semester: "current", show: "todo" }, { course: "ITCS216", semester: "current", show: "all" }],
   async run(ctx, { course, semester, show }) {
     const sem = await creditCourses(ctx, { course, semester });
+    const summary = { ...availability(sem), now: bangkokTime(Math.floor(Date.now() / 1000))! };
+    const empty = { ...summary, counts: {}, assignments: [], timelineComplete: null } satisfies AssignmentsOutput;
+    if (!sem.courses.length) return empty;
     const codes = new Map(sem.courses.map((c) => [c.id, c.code]));
     const origin = ctx.session.service(PLATFORM).origin;
     const now = Math.floor(Date.now() / 1000);
@@ -619,10 +677,14 @@ const assignments: Operation<{ course?: string; semester: string; show: "all" | 
     });
     const list = res.courses.filter((c) => codes.has(c.id)).flatMap((c) => c.assignments);
 
+    if (!list.length) return empty;
     // Timeline from the semester start, paged (limitnum is capped at 50 by Moodle).
     const events = new Map<number, WsEvent>();
     const from = Math.min(...sem.courses.map((c) => (c.start ? Date.parse(`${c.start}T00:00:00+07:00`) / 1000 : now - 120 * 86400)));
     let after = 0;
+    const cursors = new Set<number>();
+    let timelineComplete = false;
+    let warning = "Timeline page limit reached.";
     for (let page = 0; page < 6; page++) {
       const t = await ctx.moodle.call<{ events: WsEvent[]; lastid: number }>("core_calendar_get_action_events_by_timesort", {
         timesortfrom: from,
@@ -632,9 +694,17 @@ const assignments: Operation<{ course?: string; semester: string; show: "all" | 
       });
       for (const e of t.events) {
         const cmid = cmidOf(e.url);
-        if (e.modulename === "assign" && cmid && !events.has(cmid)) events.set(cmid, e);
+        if (e.modulename === "assign" && e.eventtype === "due" && cmid && !events.has(cmid)) events.set(cmid, e);
       }
-      if (t.events.length < 50) break;
+      if (t.events.length < 50) {
+        timelineComplete = true;
+        break;
+      }
+      if (!Number.isSafeInteger(t.lastid) || t.lastid <= 0 || cursors.has(t.lastid)) {
+        warning = "Timeline cursor missing or repeated.";
+        break;
+      }
+      cursors.add(t.lastid);
       after = t.lastid;
     }
 
@@ -646,11 +716,16 @@ const assignments: Operation<{ course?: string; semester: string; show: "all" | 
     rows.sort((x, y) => (x.due ?? "9999").localeCompare(y.due ?? "9999") || x.name.localeCompare(y.name));
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.standing] = (counts[r.standing] ?? 0) + 1;
-    return { semester: { code: sem.semester, label: semesterLabel(sem.semester) }, now: bangkokTime(now)!, counts, assignments: rows } satisfies AssignmentsOutput;
+    return {
+      ...summary, counts, assignments: rows, timelineComplete,
+      ...(!timelineComplete && { timelineWarning: warning + " Base dates may lack group overrides. Confirm deadlines in MyCourses." }),
+    } satisfies AssignmentsOutput;
   },
   text: (out: AssignmentsOutput) =>
     [
       `Assignments, semester ${out.semester.label} (now ${out.now})`,
+      ...(out.note ? [out.note] : []),
+      ...(out.timelineWarning ? [out.timelineWarning] : []),
       ...out.assignments.map(
         (a) => `${a.due ?? "no due date"}  ${a.code ?? a.courseId}  ${a.name}  [${a.standing}${a.late ? ", late" : ""}${a.graded ? `, graded${a.grade ? ` ${a.grade}` : ""}` : ""}]${a.error ? `  (${a.error})` : ""}`,
       ),
