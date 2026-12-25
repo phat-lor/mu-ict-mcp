@@ -96,7 +96,7 @@ For "Am I missing too many classes?", the AI searches for `attendance`, reads th
 | Which course evaluations are left, and until when? | `ces.pending` |
 | Whom do I email about make-up exams? | `portal.staff_contacts` |
 
-And up to 383 MyCourses functions, as `moodle.*`, with their exact schemas: the 254 reads run today, and the writes are listed but refused. `mu_search` finds any your account is granted, and the `mu-ict://ops` resource lists every operation your account can use.
+Use `mu_search` or `mu-ict://ops` to see the Moodle functions available to your account. The catalog documents write operations but refuses to execute them. `mu_describe` includes the operation schema in `output` and its MCP response schema in `structuredOutput`.
 
 ## Works with
 

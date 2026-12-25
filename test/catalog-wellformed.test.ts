@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { OPERATIONS } from "../src/catalog/index.ts";
 import { moodleOperation } from "../src/catalog/moodle.ts";
-import { describe, structuredResult, validate } from "../src/catalog/registry.ts";
+import { Catalog, describe, structuredResult, validate } from "../src/catalog/registry.ts";
 import { FUNCTIONS, MoodleGateway, refusal, validateArgs } from "../src/moodle/gateway.ts";
 
 const courseList = "core_course_get_enrolled_courses_by_timeline_classification";
@@ -81,4 +81,15 @@ test("permission diagnostics preserve explicit calendar scope and never retry an
   assert.equal(attempts, 1);
   assert.deepEqual(await gateway.call(timeline, {}), { events: [] });
   assert.equal(attempts, 2);
+});
+
+test("every discoverable input and structured output compiles, every read has a result contract", () => {
+  const catalog = new Catalog({ operations: OPERATIONS, enabled: () => true, gateway: mockGateway(() => undefined) });
+  const ajv = new Ajv2020({ strict: false, validateFormats: false });
+  for (const id of catalog.ids()) {
+    const d = describe(catalog.get(id));
+    assert.doesNotThrow(() => ajv.compile(d.input), id);
+    if (d.kind === "read") assert.ok(d.structuredOutput, id);
+    if (d.structuredOutput) assert.doesNotThrow(() => ajv.compile(d.structuredOutput!), id);
+  }
 });
