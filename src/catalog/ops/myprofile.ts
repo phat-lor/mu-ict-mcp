@@ -265,7 +265,7 @@ const grades: Operation<{ semester: string; course?: string }> = {
 
 **Reading it**
 
-- \`state\`: \`graded\` (course rows), \`status_badge\` (no courses; \`status\` holds the registration status verbatim, e.g. "Academic Leave"; \`sem.gpa\` is null because the page's 0.00 is not a GPA, and Reg. Cr. may still be non-zero), \`empty\`. A leave semester explains an empty exam schedule.
+- \`state\`: \`graded\` (course rows), \`status_badge\` (no courses; \`status\` holds the registration status verbatim, e.g. "Academic Leave"; \`sem.gpa\` is null because the page's 0.00 is not a GPA, and Reg. Cr. may still be non-zero), \`empty\`. A badge alone cannot establish whether exams are scheduled.
 - \`grade\` is null when the cell is blank: not graded yet, or hidden by the course-evaluation gate.
 - \`withheld\` is set when the page says "The data can't be shown because you didn't submit course evaluation": the current term's grades stay hidden until the student completes course evaluations (see \`ces.pending\` if available). The notice names no semester; \`assumedSemester\` is the newest semester with course rows, and the notice can be stale. Never report "no grades" without mentioning it.
 - \`regStatus\`: N normal, A audit, W withdrawn (grade is then the letter W; the midterm % is still shown). S/U are pass/fail grades and do not count in GPA.
@@ -497,6 +497,10 @@ export function filterSessions(
   args: { semester?: string; from?: string; to?: string; course?: string },
   today?: string,
 ): SessionsOutput {
+  for (const [name, date] of [["from", args.from], ["to", args.to]] as const) {
+    if (date !== undefined && !z.iso.date().safeParse(date).success) throw new Error(name + " must be a valid YYYY-MM-DD date.");
+  }
+  if (args.from && args.to && args.from > args.to) throw new Error("from must be on or before to.");
   const spec = args.semester ?? (args.from || args.to ? "all" : "current");
   const code = spec.trim().toLowerCase() === "all" ? null : resolveSemester(spec, today);
   const course = args.course ? courseCode(args.course) || null : null;
@@ -692,7 +696,7 @@ const exams: Operation<Record<string, never>> = {
 
 **Returns** \`state\`:
 
-- \`none\`: the page says "There is no exam schedule right now" (decided server-side for this student). \`emptyReason\` explains it: \`status_badge\` when GradeView shows a registration status for the current semester instead of courses (e.g. "Academic Leave": no registered courses, so no exams), otherwise \`no_rows\` (outside an exam period, not yet published, or no exams for the registered courses). Check the portal academic calendar for exam weeks before saying "no exams".
+- \`none\`: the page says "There is no exam schedule right now" (decided server-side for this student). \`emptyReason\` explains it: \`status_badge\` when GradeView shows a registration status for the current semester instead of courses (e.g. "Academic Leave", which alone cannot establish registration or exam eligibility), otherwise \`no_rows\` (outside an exam period, not yet published, or no exams for the registered courses). Check the portal academic calendar for exam weeks before saying "no exams".
 - \`rows\`: one entry per exam with \`group\` (panel heading, most likely the exam date or Midterm/Final), \`code\`, \`name\` and \`cells\` (every cell's text in page order: expect date, time, room, seat). **This row layout was inferred from the page's CSS and has not been seen with real data**: read \`cells\` and say so if a field is unclear.
 - \`unrecognized\`: neither form was found; \`pageText\` holds the visible text of the schedule area.
 
@@ -717,7 +721,7 @@ export function examEmptyReason(gradeView: Omit<GradesOutput, "filter"> | null, 
       code: "status_badge",
       semester: sem(code),
       status: block.status,
-      text: `GradeView shows ${block.label} as "${block.status}" instead of courses, so there are no registered courses and no exams this semester.`,
+      text: `GradeView shows ${block.label} as "${block.status}" instead of course rows. No exam rows are currently shown. Check e-Registration separately for enrollment and confirm the exam schedule with the faculty.`,
     };
   }
   return {
