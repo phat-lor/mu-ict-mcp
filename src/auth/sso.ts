@@ -25,7 +25,7 @@ export type Service = {
 };
 
 /** `truncated`: the body was cut at the request's maxBytes (the rest was not downloaded). */
-export type Page = { url: string; status: number; body: string; truncated?: boolean };
+export type Page = { url: string; status: number; body: string; bytes?: Uint8Array; truncated?: boolean };
 
 export class SsoError extends Error {}
 /** AD FS rejected the password. The session stops trying until credentials are replaced. */
@@ -286,6 +286,8 @@ export class MuSession {
        * `truncated`. For downloads of unknown size (course files), so one huge file can't fill memory.
        */
       maxBytes?: number;
+      /** Preserve bounded binary course downloads without decoding them as HTML. */
+      binary?: boolean;
     },
   ): Promise<Page> {
     const svc = this.service(name);
@@ -300,7 +302,7 @@ export class MuSession {
           : { url: url.href, method: init?.method ?? "GET", headers: init?.headers };
     const signedOut = (n: Navigation) => n.passedIdp || n.signOutRedirect !== undefined || (svc.isSignedOutPage?.(n) ?? false);
     let jar = this.#jar(name); // the jar #navigate sends with, so recovery replaces only this one
-    let nav = await this.#navigate(name, hop, init?.signal, init?.maxBytes);
+    let nav = await this.#navigate(name, hop, init?.signal, init?.maxBytes, init?.binary);
     if (signedOut(nav)) {
       // Through AD FS the app is signed in again already; otherwise (its login page, or a sign-out
       // redirect that also cleared its auth cookie) drop its cookies and sign in again.
@@ -312,11 +314,11 @@ export class MuSession {
       }
       this.#log(`[${svc.name}] session had expired; signed in again, replaying ${hop.method} ${redact(hop.url)}`);
       jar = this.#jar(name);
-      nav = await this.#navigate(name, hop, init?.signal, init?.maxBytes);
+      nav = await this.#navigate(name, hop, init?.signal, init?.maxBytes, init?.binary);
     }
     if (nav.signOutRedirect) throw sessionLost(name, nav.signOutRedirect);
     if (signedOut(nav)) throw new ServiceSessionLostError(`${svc.name}: still signed out after signing in again`);
-    const page: Page = { url: nav.url, status: nav.status, body: nav.body, ...(nav.truncated ? { truncated: true } : {}) };
+    const page: Page = { url: nav.url, status: nav.status, body: nav.body, ...(nav.bytes && { bytes: nav.bytes }), ...(nav.truncated ? { truncated: true } : {}) };
     this.#pageJar.set(page, jar);
     return page;
   }
@@ -330,7 +332,7 @@ export class MuSession {
     return nav;
   }
 
-  async #navigate(name: string, start: Hop, signal?: AbortSignal, maxBytes?: number): Promise<Navigation> {
+  async #navigate(name: string, start: Hop, signal?: AbortSignal, maxBytes?: number, binary = false): Promise<Navigation> {
     const jar = this.#jar(name);
     const serviceOrigin = new URL(this.service(name).origin).origin;
     let hop = start;
@@ -365,6 +367,12 @@ export class MuSession {
         continue;
       }
 
+      const target = new URL(hop.url);
+      if (binary && !onIdp && target.origin === serviceOrigin && target.pathname.startsWith("/pluginfile.php/")) {
+        if (!maxBytes) throw new Error("A bounded download is required for binary files.");
+        const { bytes, truncated } = await this.#body(res, hop, maxBytes, true);
+        return { url: hop.url, status: res.status, body: "", bytes, passedIdp, ...(truncated && { truncated }) };
+      }
       const { body, truncated } = await this.#body(res, hop, maxBytes);
       const status = res.status;
       res = undefined;
@@ -498,7 +506,7 @@ export class MuSession {
   }
 
   /** The body as text; with maxBytes, only that many bytes are read and the rest of the download is cancelled. */
-  #body(res: Response, hop: Hop, maxBytes?: number): Promise<{ body: string; truncated: boolean }> {
+  #body(res: Response, hop: Hop, maxBytes?: number, binary = false): Promise<{ body: string; bytes?: Uint8Array; truncated: boolean }> {
     if (maxBytes === undefined || !res.body) return this.#timed(hop, res.text().then((body) => ({ body, truncated: false })));
     const reader = res.body.getReader();
     return this.#timed(
@@ -519,6 +527,7 @@ export class MuSession {
           chunks.push(value);
           size += value.length;
         }
+        if (binary) return { body: "", bytes: Buffer.concat(chunks), truncated };
         // stream: true holds back a UTF-8 sequence cut at the limit instead of decoding it as U+FFFD.
         return { body: new TextDecoder().decode(Buffer.concat(chunks), { stream: truncated }), truncated };
       })(),

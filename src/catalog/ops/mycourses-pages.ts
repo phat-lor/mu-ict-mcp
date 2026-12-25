@@ -1,3 +1,4 @@
+import { documentText } from "../documents.ts";
 import { parseDocument } from "htmlparser2";
 import type { Element } from "domhandler";
 import { findAll, findOne, getAttributeValue, textContent } from "domutils";
@@ -77,7 +78,7 @@ async function anyCourse(ctx: Context, want: string): Promise<CourseRow> {
 }
 
 /** GET a MyCourses page with the cookie session; signs in again once if Moodle's own session ended. */
-async function getPage(ctx: Context, path: string, init?: { maxBytes?: number }): Promise<Page> {
+async function getPage(ctx: Context, path: string, init?: { maxBytes?: number; binary?: boolean }): Promise<Page> {
   let page = await ctx.session.request(PLATFORM, path, init);
   if (/^\/login\//.test(new URL(page.url).pathname)) {
     await ctx.session.resignIn(PLATFORM);
@@ -1028,7 +1029,7 @@ export function extractText(name: string, body: string): string {
   return body;
 }
 
-const fileText: Operation<{ url: string; maxChars: number }> = {
+const fileText: Operation<{ url: string; maxChars: number; documents?: boolean }> = {
   id: "mycourses.file_text",
   platform: PLATFORM,
   service: PLATFORM,
@@ -1039,6 +1040,7 @@ const fileText: Operation<{ url: string; maxChars: number }> = {
     type: "object",
     properties: {
       url: { type: "string", description: "A file `url` from mycourses.files or mycourses.announcements (…/pluginfile.php/…)" },
+      documents: { type: "boolean", default: false, description: "Opt in to local PDF, DOCX and PPTX extraction." },
       maxChars: { type: "integer", minimum: 1000, maximum: 100000, default: 20000, description: "Maximum characters of text to return" },
     },
     required: ["url"],
@@ -1049,7 +1051,7 @@ const fileText: Operation<{ url: string; maxChars: number }> = {
 
 **Supported:** plain text and source code (\`.txt\`, \`.md\`, \`.csv\`, \`.json\`, \`.py\`, \`.java\`, \`.c\`, \`.pde\`, …), HTML (tags stripped) and Jupyter notebooks (\`.ipynb\`: the cells' source, outputs left out).
 
-**Not supported in this release:** PDF, Word (\`.docx\`), PowerPoint (\`.pptx\`) and other binary files. Text extraction for them needs a parser dependency that this server does not include, so these return \`extracted: false\` with the file's \`url\` and a \`note\`, **without downloading**. Tell the student to open the URL in a browser signed in to MyCourses. Images and videos are never extracted.
+**Optional local documents:** Set documents to true for PDF (Poppler pdftotext on PATH) and DOCX/PPTX (Python 3 on PATH). Default false skips binary downloads. Limits are 2 MiB per download, 100 PDF pages or slides, 8 MiB of selected XML, 8 seconds and 1 MiB helper output. Only embedded text is read, in PDF reading order, main Word paragraphs or numeric slide-part order. No OCR, external uploads or macro execution. Inspect the note when extraction is unavailable.
 
 **Returns** \`name\`, \`url\` (no token), \`extracted\`, \`text\` (null when not extracted), \`chars\` (full length) and \`truncated\` (cut at \`maxChars\`).
 
@@ -1061,7 +1063,7 @@ Only URLs on MyCourses' \`pluginfile.php\` are accepted. A \`?token=\` in the UR
 
 **Example:** \`{"url": "https://mycourses.ict.mahidol.ac.th/pluginfile.php/37693/mod_folder/content/2/m5_02_previous_mouse.pde"}\`.`,
   examples: [{ url: "https://mycourses.ict.mahidol.ac.th/pluginfile.php/37693/mod_folder/content/2/m5_02_previous_mouse.pde", maxChars: 20000 }],
-  async run(ctx, { url, maxChars }) {
+  async run(ctx, { url, maxChars, documents }) {
     const origin = ctx.session.service(PLATFORM).origin;
     let u: URL;
     try {
@@ -1074,16 +1076,25 @@ Only URLs on MyCourses' \`pluginfile.php\` are accepted. A \`?token=\` in the UR
     }
     const name = decodeURIComponent(u.pathname.split("/").at(-1) ?? "");
     const e = ext(name);
-    if (!TEXT_EXTENSIONS.has(e)) {
-      const why = ["pdf", "docx", "doc", "pptx", "ppt", "xlsx", "xls"].includes(e)
-        ? `Text extraction for .${e} files needs a document-parser dependency that this server does not include.`
-        : `.${e || "(no extension)"} is not a text file.`;
-      return { name, url: u.href, extracted: false, text: null, chars: null, truncated: false, note: `${why} Open the URL in a browser signed in to MyCourses.` } satisfies FileTextOutput;
-    }
-    const page = await getPage(ctx, u.pathname + u.search, { maxBytes: FILE_TEXT_MAX_BYTES });
+    const unavailable = (note: string): FileTextOutput => ({
+      name, url: u.href, extracted: false, text: null, chars: null, truncated: false,
+      note: note + " Open the URL in a browser signed in to MyCourses.",
+    });
+    const binary = ["pdf", "docx", "pptx"].includes(e);
+    if (binary && !documents) return unavailable("Local document extraction is optional. Set documents to true to enable it.");
+    if (!binary && !TEXT_EXTENSIONS.has(e)) return unavailable("Unsupported file type.");
+    const page = await getPage(ctx, u.pathname + u.search, { maxBytes: FILE_TEXT_MAX_BYTES, binary });
     const at = new URL(page.url).pathname;
     if (page.status >= 400 || !at.includes("pluginfile.php")) {
       throw new Error(page.status >= 400 ? `MyCourses answered HTTP ${page.status} for ${name}.` : `MyCourses did not serve ${name} (redirected to ${at}).`);
+    }
+    if (binary) {
+      if (page.truncated) return unavailable("Document exceeds the 2 MiB limit.");
+      if (!page.bytes) return unavailable("The download returned no document bytes.");
+      const result = await documentText(e, page.bytes);
+      if ("note" in result) return unavailable(result.note);
+      const { text } = result;
+      return { name, url: u.href, extracted: true, text: text.slice(0, maxChars), chars: text.length, truncated: text.length > maxChars } satisfies FileTextOutput;
     }
     if (page.truncated) {
       const limit = `${FILE_TEXT_MAX_BYTES / 1024 / 1024} MiB`;
