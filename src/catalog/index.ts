@@ -21,7 +21,6 @@ import type { Operation } from "./types.ts";
 // Adding an operation: put it in the module that already holds its platform (a new module only for
 // a new platform, then list it below); give it an id `<platform>.<name>`, an input schema with
 // examples, an output schema (z.toJSONSchema of the zod type the run returns), docs over 200
-// characters, and kind "read"; reuse html.ts, course.ts and semester.ts helpers. Tests: run() offline
-// through a fake session in that module's test file, which checks every result against the output
-// schema (test/output-schema.ts); test/catalog-wellformed.test.ts checks the rest.
+// characters, and kind "read"; reuse html.ts, course.ts and semester.ts helpers. Exercise run() against offline fixtures and
+// verify output shapes. test/catalog-wellformed.test.ts checks metadata and examples across the catalog.
 export const OPERATIONS: Operation[] = [...mycourses, ...cesSubsel, ...portal, ...academic, ...myprofile, ...mycoursesPages, ...publicOps];

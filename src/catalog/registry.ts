@@ -125,6 +125,18 @@ function patternInWords(op: Operation, args: Record<string, unknown>, line: stri
   return description ? `args.${name}: ${JSON.stringify(args[name])} is not accepted: ${description}` : line;
 }
 
+/** MCP structuredContent must be an object. Keep the operation's original JSON schema as output. */
+export function structuredResult(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : { result: value ?? null };
+}
+
+function structuredSchema(output: Record<string, unknown>) {
+  if (output.type === "object") return output;
+  return { type: "object", properties: { result: output }, required: ["result"], additionalProperties: false };
+}
+
 /** What mu_describe returns. */
 export function describe(op: Operation) {
   const refused = callRefusal(op);
@@ -137,7 +149,7 @@ export function describe(op: Operation) {
     service: op.service,
     ...(refused && { refused }),
     input: op.input,
-    ...(op.output && { output: op.output }),
+    ...(op.output && { output: op.output, structuredOutput: structuredSchema(op.output) }),
     docs: op.docs,
     example: { id: op.id, args: op.examples?.[0] ?? {} },
   };
@@ -157,6 +169,7 @@ export function describePage(op: Operation): string {
     "",
   ];
   if (d.refused) lines.push(`> mu_call refuses this: ${d.refused}`, "");
+  lines.push("The output schema describes the operation value. structuredOutput describes MCP structuredContent, which wraps arrays, scalars and null under result. Text may be a compact summary.", "");
   lines.push(op.docs.trim(), "", "## Input schema", "", "```json", JSON.stringify(op.input), "```", "");
   lines.push("## Example mu_call", "", "```json", JSON.stringify(d.example), "```", "");
   return lines.join("\n");

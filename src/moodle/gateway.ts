@@ -73,12 +73,12 @@ export const NEVER_CALLED: Record<string, string> = {
  */
 export function refusal(name: string, allowWrites: boolean): string | undefined {
   const fn = FUNCTIONS[name];
-  if (!fn) {
+  if (!Object.hasOwn(FUNCTIONS, name)) {
     return `${name} is not in the Moodle ${RELEASE} function catalog (unknown, or a plugin function without a schema). Use mu_search.`;
   }
   if (Object.hasOwn(NEVER_CALLED, name)) return `${name} is refused: ${NEVER_CALLED[name]}.`;
-  if (/_view_/.test(name)) {
-    return `${name} is refused: *_view_* functions log a view and can mark activities complete.`;
+  if (/_view_/.test(name) || /^core_competency_.*_viewed(?:_|$)/.test(name)) {
+    return `${name} is refused: these functions log a view and can mark activities complete.`;
   }
   if (/^core_message_send_/.test(name)) return `${name} is refused: the gateway never sends messages.`;
   if (fn.type === "write" && !allowWrites) return `${name} is a write function: ${WRITES_DISABLED}.`;
@@ -167,6 +167,9 @@ export function component(name: string): string {
   return name.split("_").slice(0, 2).join("_");
 }
 
+const COURSE_LIST = "core_course_get_enrolled_courses_by_timeline_classification";
+const ACTION_EVENTS = "core_calendar_get_action_events_by_timesort";
+
 /** Markdown reference for one catalog function: description, parameters and returns. */
 export function functionDocs(name: string): string {
   const fn = FUNCTIONS[name];
@@ -176,6 +179,8 @@ export function functionDocs(name: string): string {
     fn.description.trim() || "(no description)",
     "",
   ];
+  if (name === COURSE_LIST) lines.push("MyCourses requires enddate for partial field selections. It is included automatically. An empty selection requests all fields.", "");
+  if (name === ACTION_EVENTS) lines.push("Omit userid for your own events. Explicit user IDs may require additional permissions, even for yourself.", "");
   if (fn.capabilities) lines.push(`Capabilities checked: ${fn.capabilities}`, "");
   lines.push("## Parameters", "");
   const rows = paramRows(fn.params, "");
@@ -253,6 +258,17 @@ export class MoodleGateway {
     const checked = validateArgs(name, args);
     if ("errors" in checked) throw new Error(`Invalid arguments for ${name}:\n- ${checked.errors.join("\n- ")}`);
     if (!(await this.granted()).includes(name)) throw new Error(`${name} is not granted to the student's mobile-app token on this site.`);
-    return this.#moodle.call(name, checked.args);
+    const fields = checked.args.requiredfields;
+    if (name === COURSE_LIST && Array.isArray(fields) && fields.length && !fields.includes("enddate")) {
+      fields.push("enddate");
+    }
+    try {
+      return await this.#moodle.call(name, checked.args);
+    } catch (error) {
+      if (name === ACTION_EVENTS && checked.args.userid != null && error instanceof Error && /nopermission/i.test(error.message)) {
+        throw new Error(error.message + ". For your own calendar, omit userid. Explicit IDs can require additional permissions.", { cause: error });
+      }
+      throw error;
+    }
   }
 }
