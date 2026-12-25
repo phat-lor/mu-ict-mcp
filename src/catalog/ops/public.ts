@@ -4,6 +4,7 @@ import { findAll, findOne, textContent } from "domutils";
 import { Parser, parseDocument } from "htmlparser2";
 import { z } from "zod";
 import { clean } from "../html.ts";
+import { facultyCalendar } from "./faculty-calendar.ts";
 import type { Operation } from "../types.ts";
 
 // Public (no sign-in) operations: the faculty WordPress sites (www.ict, EN and TH installs),
@@ -530,7 +531,7 @@ const StudyPlanOutput = z.object({
   url: z.string(),
   rows: z.array(PlanRow),
 });
-type StudyPlanOutput = z.infer<typeof StudyPlanOutput>;
+export type StudyPlanOutput = z.infer<typeof StudyPlanOutput>;
 
 const CODE = /[A-Z]{4} ?\d{3}/g;
 const ordinal = (s: string) => {
@@ -587,6 +588,12 @@ export function parseStudyPlan(html: string): PlanRow[] {
   return rows;
 }
 
+export async function loadStudyPlan(lang: "en" | "th"): Promise<StudyPlanOutput> {
+  const { data } = await wpJson<WpPage>(`${WWW}/${lang}/wp-json/wp/v2/pages/4981?_fields=id,modified,link,title,content`);
+  const rows = parseStudyPlan(data.content.rendered);
+  return { curriculum: "B.Sc. ICT, B.E. 2566 (2023), ID66 onward", pageId: data.id, modified: data.modified, url: data.link, rows };
+}
+
 const studyPlan: Operation<{ lang: "en" | "th"; year?: number; term?: number; course?: string }> = {
   id: "public.study_plan",
   platform: "public",
@@ -631,15 +638,15 @@ const studyPlan: Operation<{ lang: "en" | "th"; year?: number; term?: number; co
 **Example:** \`{"year": 2}\`, \`{"course": "ITCS214"}\`.`,
   examples: [{ lang: "en", year: 2 }, { lang: "en", course: "ITCS214" }],
   async run(_ctx, { lang, year, term, course }) {
-    const { data } = await wpJson<WpPage>(`${WWW}/${lang}/wp-json/wp/v2/pages/4981?_fields=id,modified,link,title,content`);
-    let rows = parseStudyPlan(data.content.rendered);
+    const plan = await loadStudyPlan(lang);
+    let rows = plan.rows;
     if (year) rows = rows.filter((r) => r.year === year);
     if (term) rows = rows.filter((r) => r.semester === term);
     if (course) {
       const code = course.toUpperCase().replace(" ", "");
       rows = rows.filter((r) => r.code === code || r.prerequisites.includes(code));
     }
-    return { curriculum: "B.Sc. ICT, B.E. 2566 (2023), ID66 onward", pageId: data.id, modified: data.modified, url: data.link, rows };
+    return { ...plan, rows };
   },
   text: (o: StudyPlanOutput) =>
     [
@@ -927,4 +934,4 @@ const search: Operation<{ query: string; site: "www" | "news"; lang: "en" | "th"
   text: (o: SearchOutput) => (o.results.length ? o.results.map((h) => `${h.title} (${h.subtype})\n  ${h.url}`).join("\n") : "No results."),
 };
 
-export const operations: Operation[] = [staff, lecturer, studyPlan, internships, events, search];
+export const operations: Operation[] = [staff, lecturer, studyPlan, internships, events, search, facultyCalendar(publicGet)];

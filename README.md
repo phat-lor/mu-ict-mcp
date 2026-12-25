@@ -65,7 +65,7 @@ No browser, or set up over SSH? Press Enter at the prompt to run the same steps 
 
 Your AI tool starts `mu-ict-mcp` on your computer over stdio. It signs in once through Mahidol's single sign-on (AD FS) and reuses that sign-in for all 7 ICT services. Instead of dozens of tools, your AI sees four:
 
-- `mu_search` finds the operation that answers a question, from a catalog of 33 built-in operations plus up to 383 MyCourses (Moodle) web-service functions, 254 of them reads that `mu_call` runs today.
+- `mu_search` finds the operation that answers a question, from the built-in catalog and the MyCourses (Moodle) functions granted to your account and permitted by the gateway.
 - `mu_describe` explains one operation: what it returns, how to read it, its input schema and its gotchas.
 - `mu_call` runs a read operation and returns your data as JSON.
 - `mu_status` checks the sign-in to every enabled service and reports each one's state.
@@ -82,6 +82,7 @@ For "Am I missing too many classes?", the AI searches for `attendance`, reads th
 | Ask | Operation |
 |---|---|
 | When and where are my classes this week? | `portal.timetable` |
+| Published class schedules, registration deadlines and exam windows | `public.faculty_calendar` (selected 2/2026 rows and faculty document discovery) |
 | When are exams and holidays this semester? | `portal.calendar` |
 | What's due, and what's overdue but still submittable? | `mycourses.assignments` |
 | Was I present or absent in ITLG221? | `mycourses.attendance` |
@@ -95,7 +96,7 @@ For "Am I missing too many classes?", the AI searches for `attendance`, reads th
 | Which course evaluations are left, and until when? | `ces.pending` |
 | Whom do I email about make-up exams? | `portal.staff_contacts` |
 
-And up to 383 MyCourses functions, as `moodle.*`, with their exact schemas: the 254 reads run today, and the writes are listed but refused. `mu_search` finds any your account is granted, and the `mu-ict://ops` resource lists every operation your account can use.
+Use `mu_search` or `mu-ict://ops` to see the Moodle functions available to your account. The catalog documents write operations but refuses to execute them. `mu_describe` includes the operation schema in `output` and its MCP response schema in `structuredOutput`.
 
 ## Works with
 
@@ -141,6 +142,7 @@ cd mu-ict-mcp
 npm install
 npm run build
 npm test
+npm run test:stdio
 ```
 
 `node dist/cli.js setup` runs setup from your checkout, and the AI tools it connects launch that same build. Direct dependencies are exact versions, but npm publishes no lockfile, so `npx` resolves their dependencies fresh; `npm ci` in a checkout installs the locked versions instead. See [SECURITY.md](SECURITY.md#dependencies). The Moodle schemas in `src/moodle/functions.json` come from `sh scripts/moodle-schemas/generate.sh`, which needs Docker.
@@ -152,3 +154,10 @@ Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE): if you use or redistrib
 Unofficial. Not affiliated with Mahidol University.
 
 Made with ♥ by [Pat](https://patna.win) and Claude (99.99% of the code).
+
+
+### Integration checks
+
+After building, `npm run test:stdio` launches the compiled CLI as a child process and calls it over MCP stdio. An isolated config and synthetic upstream responses keep the test independent of personal credentials and university availability. The client checks discovery, seven fixture service states, every curated operation, representative raw Moodle responses, structured output schemas, and expected error paths. A passing run verifies the fixture scenarios only. Live university layout, permissions and session behavior still need a separate read-only check.
+
+The HTTP mock suites in `npm test` require loopback access. The document tests use Python 3 and Poppler's `pdftotext` on PATH. CI installs both. No real credentials or academic records are used in CI.

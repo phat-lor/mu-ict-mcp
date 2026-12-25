@@ -53,8 +53,9 @@ export class Moodle {
   /** Call a Moodle web service function. Gets a new token once if the stored one was revoked. */
   async call<T = unknown>(wsfunction: string, args: Record<string, unknown> = {}): Promise<T> {
     for (let attempt = 0; ; attempt++) {
+      const token = this.token();
       const body = new URLSearchParams([
-        ["wstoken", await this.token()],
+        ["wstoken", await token],
         ["wsfunction", wsfunction],
         ["moodlewsrestformat", "json"],
         ...restArgs(args),
@@ -84,11 +85,12 @@ export class Moodle {
       }
       if (json && typeof json === "object" && "exception" in json) {
         if (attempt === 0 && (json.errorcode === "invalidtoken" || json.errorcode === "accessexception")) {
-          this.#token = undefined;
+          if (this.#token === token) this.#token = undefined;
           continue;
         }
         throw new SsoError(`Moodle ${wsfunction}: ${json.message ?? json.errorcode}`);
       }
+      if (!res.ok) throw new SsoError(`Moodle ${wsfunction}: HTTP ${res.status}`);
       return withoutBearerKeys(json) as T;
     }
   }

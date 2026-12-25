@@ -45,7 +45,7 @@ Course news forums plus three site-wide spaces: course 847 "ICT Announcement", 8
 
 ## Files
 
-Use `mycourses.files` for a course's files, slides and folders (it reads section summaries too) and `mycourses.file_text` to read one file's text (text, code, CSV, HTML, notebooks). For a binary file such as a PDF or slides, give the student the link without `/webservice` (`/pluginfile.php/…`), which opens in their signed-in browser; raw `fileurl` values point at `/webservice/pluginfile.php/…` and need the token, which the server keeps to itself. Resource URLs change when a teacher replaces a file; don't keep old links.
+Use `mycourses.files` for a course's files, slides and folders (it reads section summaries too) and `mycourses.file_text` to read one file's text (text, code, CSV, HTML, notebooks). With explicit opt-in, pass `documents: true` for bounded local extraction of PDF (pdftotext), DOCX and PPTX (Python 3). No OCR. For unsupported files or missing helpers, give the student the link without `/webservice` (`/pluginfile.php/…`), which opens in their signed-in browser; raw `fileurl` values point at `/webservice/pluginfile.php/…` and need the token, which the server keeps to itself. Resource URLs change when a teacher replaces a file; don't keep old links.
 
 ## Not available
 

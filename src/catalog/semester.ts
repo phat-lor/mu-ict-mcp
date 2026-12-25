@@ -23,6 +23,10 @@ const yearOf = (code: string) => {
 /** Chronological order of codes, across the century wrap (993 < 001). */
 const ordinal = (code: string) => yearOf(code) * 10 + (Number(code) % 10);
 
+export function newestSemester(codes: string[]): string | undefined {
+  return codes.reduce<string | undefined>((best, code) => !best || ordinal(code) > ordinal(best) ? code : best, undefined);
+}
+
 /** `691` → `1/2026`. */
 export function semesterLabel(code: string): string {
   return `${Number(code) % 10}/${yearOf(code)}`;

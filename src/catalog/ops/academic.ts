@@ -16,8 +16,7 @@ import type { Context, JsonSchema, Operation } from "../types.ts";
 // the Detail postback that produced it, and never again by this module.
 // Residual gaps outside this module (they need a no-follow/no-replay option in MuSession.request,
 // src/auth/sso.ts): a Slip.aspx → Error.aspx 302 is followed, ending the e-Registration app session
-// (detected afterwards and signed in again), and if a slip request passes AD FS, MuSession replays
-// it once, which is a second GET of that slip URL.
+// (detected afterwards and signed in again), and sessionBound requests are not replayed after renewed sign-in.
 
 const EREG = "e-registration";
 const EPAY = "e-payment";
@@ -149,15 +148,15 @@ function subjectTable(doc: Document, id: string): { subjects: Subject[]; totalCr
 }
 
 /** Fee lines and total; `No Tuition Fee to pay` (add/drop/withdraw slips) is no lines and a 0 total. */
-function feeTable(doc: Document, id: string): { fees: { name: string; amount: number }[]; total: number | null } {
+function feeTable<T extends number | null>(doc: Document, id: string, parse: (text: string) => T) {
   const table = byId(doc, id);
   if (!table) throw new Error(`The slip has no fee table (#${id}).`);
-  const fees: { name: string; amount: number }[] = [];
+  const fees: { name: string; amount: T }[] = [];
   let total: number | null = null;
   for (const { full, row, texts } of grid(table, { name: /^Fee Name$/, amount: /^A[nm]ount/ })) {
     if (texts.length === 1 && /no tuition fee/i.test(texts[0])) return { fees: [], total: 0 };
-    if (texts.includes("Total")) total = amount(texts.at(-1)!);
-    else if (full) fees.push({ name: row.name, amount: amount(row.amount) });
+    if (texts.includes("Total")) total = parse(texts.at(-1)!);
+    else if (full) fees.push({ name: row.name, amount: parse(row.amount) });
     else throw new Error(`Fee table row with ${texts.length} cells.`);
   }
   return { fees, total };
@@ -217,13 +216,16 @@ function redirectTo(ctx: Context, service: string, url: string | undefined, page
 
 // ---------------------------------------------------------------- e-Registration
 
+// X.XX is an unavailable amount on e-Registration. Keep e-Payment totals strictly numeric.
+const registrationAmount = (text: string) => text === "X.XX" ? null : amount(text);
+
 export type Transaction = {
   no: number;
   semester: string;
   invoiceNo: string;
   type: string;
   registerDate: string | null;
-  amount: number;
+  amount: number | null;
   paidDate: string | null;
   receiptNo: string | null;
   status: string | null;
@@ -255,7 +257,7 @@ export function parseEregMain(doc: Document) {
         invoiceNo: row.invoiceNo,
         type: row.type,
         registerDate: isoDate(row.date),
-        amount: amount(row.amount),
+        amount: registrationAmount(row.amount),
         paidDate: isoDate(row.paid || null),
         receiptNo: row.receipt || null,
         status: row.status || null,
@@ -274,7 +276,7 @@ export type EregSlip = {
   registerDate: string | null;
   subjects: Subject[];
   totalCredits: Credits | null;
-  fees: { name: string; amount: number }[];
+  fees: { name: string; amount: number | null }[];
   total: number | null;
   paidDate: string | null;
   receiptNo: string | null;
@@ -288,7 +290,7 @@ export function parseEregSlip(page: Page): EregSlip {
     invoiceNo: idText(doc, "body_lblInvoiceNo"),
     registerDate: isoDate(idText(doc, "body_lblRegisDate")),
     ...subjectTable(doc, "body_gvSubjectSlip"),
-    ...feeTable(doc, "body_gvInvoiceSlip"),
+    ...feeTable(doc, "body_gvInvoiceSlip", registrationAmount),
     // Only rendered for a paid transaction ("Receipt"); an unpaid one is headed "Invoice Slip".
     paidDate: isoDate(idText(doc, "body_lblPaidDate")),
     receiptNo: idText(doc, "body_lblReceiptNo") || null,
@@ -465,7 +467,7 @@ export function parseInvoiceSlip(page: Page): InvoiceDetail {
     invoiceNo: idText(doc, "ContentPlaceHolder1_lblInvoiceNo"),
     registDate: isoDate(idText(doc, "ContentPlaceHolder1_lblRegistDate")),
     ...subjectTable(doc, "ContentPlaceHolder1_gvSubjectSlip"),
-    ...feeTable(doc, "ContentPlaceHolder1_gvInvoiceSlip"),
+    ...feeTable(doc, "ContentPlaceHolder1_gvInvoiceSlip", amount),
     heading: idText(doc, "ContentPlaceHolder1_lblHeaderInvoiceText"),
     paid: paidDate !== null,
     paidDate,
@@ -599,6 +601,7 @@ const semesters: Operation<Record<string, never>> = {
     ].join("\n"),
 };
 
+const RegistrationAmountSchema = { type: ["number", "null"], description: "Baht, or null for the X.XX placeholder" };
 const TransactionSchema = {
   type: "object",
   properties: {
@@ -607,7 +610,7 @@ const TransactionSchema = {
     invoiceNo: { type: "string" },
     type: { type: "string", description: "Normal, Add or Drop (withdrawals are Drop transactions whose slip says W)" },
     registerDate: { type: ["string", "null"], description: "YYYY-MM-DD" },
-    amount: { type: "number", description: "Baht" },
+    amount: RegistrationAmountSchema,
     paidDate: { type: ["string", "null"], description: "YYYY-MM-DD; null when unpaid or nothing to pay" },
     receiptNo: { type: ["string", "null"] },
     status: { type: ["string", "null"], description: "Register Status, e.g. Completed; null on add/drop rows" },
@@ -617,7 +620,7 @@ const TransactionSchema = {
       properties: {
         subjects: { type: "array", items: SubjectSchema },
         totalCredits: CreditsSchema,
-        fees: FeesSchema,
+        fees: { type: "array", items: { type: "object", properties: { name: { type: "string" }, amount: RegistrationAmountSchema } } },
         total: { type: ["number", "null"] },
         paidDate: { type: ["string", "null"] },
         receiptNo: { type: ["string", "null"] },
@@ -662,7 +665,7 @@ const registrationOp: Operation<{ semester: string }> = {
 
 **Returns**
 
-- \`transactions\`: one per row of the list, in list order: \`type\` (Normal / Add / Drop), \`registerDate\`, \`amount\`, \`paidDate\`, \`receiptNo\`, \`status\` ("Completed" or null), and \`slip\` with the \`subjects\` on that transaction, \`fees\` (\`[]\` with \`total: 0\` means "No Tuition Fee to pay", the normal case for add/drop/withdraw) and \`total\`.
+- \`transactions\`: masked transaction and slip amounts (X.XX) are null, never zero. One per row of the list, in list order: \`type\` (Normal / Add / Drop), \`registerDate\`, \`amount\`, \`paidDate\`, \`receiptNo\`, \`status\` ("Completed" or null), and \`slip\` with the \`subjects\` on that transaction, \`fees\` (\`[]\` with \`total: 0\` means "No Tuition Fee to pay", the normal case for add/drop/withdraw) and \`total\`.
 - \`courses\`: the slips folded in date order. N (Normal) and A (Add) subjects are added, D (Drop) subjects are removed, and W (Withdraw) subjects stay with \`status: "withdrawn"\`, because a W remains on the transcript. \`credits.registered\` sums the registered ones.
 - \`enrolled: false\` with a \`note\`: the semester shows "You have not enroll the course(s)", meaning Normal Registration has not been done for it. This is the usual state of the next semester before its registration window.
 
@@ -683,8 +686,8 @@ const registrationOp: Operation<{ semester: string }> = {
     if (!out.enrolled) return [...lines, out.note ?? "Not enrolled."].join("\n");
     for (const t of out.transactions) {
       lines.push(
-        `${t.type} invoice ${t.invoiceNo} ${t.registerDate ?? ""}: ${money(t.amount)} Baht, ` +
-          `${t.paidDate ? `paid ${t.paidDate} receipt ${t.receiptNo}` : t.amount ? "unpaid" : "nothing to pay"}${t.status ? `, ${t.status}` : ""}`,
+        `${t.type} invoice ${t.invoiceNo} ${t.registerDate ?? ""}: ${t.amount === null ? "amount unavailable" : money(t.amount) + " Baht"}, ` +
+          `${t.paidDate ? `paid ${t.paidDate} receipt ${t.receiptNo}` : t.amount === null ? "no paid date listed" : t.amount ? "unpaid" : "nothing to pay"}${t.status ? `, ${t.status}` : ""}`,
       );
     }
     lines.push("", "Courses:");

@@ -24,7 +24,7 @@ const WRONG_HOST =
   "Copy that link exactly; a different host name is refused to keep other websites out.\n";
 
 /** The built setup app (vite build): dist/ui next to dist/setup in the package, or the build output in dev. */
-const UI_DIR = [new URL("../ui/", import.meta.url), new URL("../../dist/ui/", import.meta.url)].find((d) => existsSync(new URL("index.html", d)));
+const UI_DIR = [new URL("../ui/", import.meta.url), new URL("../../dist/ui/", import.meta.url), new URL("../../ui-dist/", import.meta.url)].find((d) => existsSync(new URL("index.html", d)));
 const CONTENT_TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -79,6 +79,7 @@ export function createSetupApp(opts: SetupAppOptions): Hono {
     }
     await next();
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) c.header(k, v);
+    return c.res;
   });
 
   app.get("/", async (c) => {
@@ -98,7 +99,7 @@ export function createSetupApp(opts: SetupAppOptions): Hono {
     const auth = Buffer.from(c.req.header("authorization") ?? "");
     if (auth.length !== expected.length || !timingSafeEqual(auth, expected)) return c.json({ error: "forbidden" }, 403);
     opts.onActivity();
-    await next();
+    return next();
   });
 
   app.get("/api/state", async (c) => {
