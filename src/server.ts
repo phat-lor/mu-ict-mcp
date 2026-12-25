@@ -8,7 +8,7 @@ import { Moodle } from "./auth/moodle.ts";
 import { SERVICES, STATUS_PROBES, WARM_SERVICES } from "./auth/services.ts";
 import { MuSession, type Credentials, type Service } from "./auth/sso.ts";
 import { OPERATIONS } from "./catalog/index.ts";
-import { callRefusal, Catalog, describe, describePage, indexPage, OPS_URI, validate } from "./catalog/registry.ts";
+import { callRefusal, Catalog, describe, describePage, indexPage, OPS_URI, structuredResult, validate } from "./catalog/registry.ts";
 import { search } from "./catalog/search.ts";
 import type { Context } from "./catalog/types.ts";
 import { loadConfig, serviceEnabled, type Config } from "./config.ts";
@@ -237,8 +237,7 @@ export function createServer(
               "Narrow the call (one course, fewer ids, a smaller limit or time window); mu_describe lists the arguments.",
           );
         }
-        const structuredContent =
-          result && typeof result === "object" && !Array.isArray(result) ? (result as Record<string, unknown>) : { result };
+        const structuredContent = structuredResult(result);
         return { content: [{ type: "text", text: truncate(op.text ? op.text(result) : json) }], structuredContent };
       }),
   );
