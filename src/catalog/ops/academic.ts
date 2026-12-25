@@ -16,8 +16,7 @@ import type { Context, JsonSchema, Operation } from "../types.ts";
 // the Detail postback that produced it, and never again by this module.
 // Residual gaps outside this module (they need a no-follow/no-replay option in MuSession.request,
 // src/auth/sso.ts): a Slip.aspx → Error.aspx 302 is followed, ending the e-Registration app session
-// (detected afterwards and signed in again), and if a slip request passes AD FS, MuSession replays
-// it once, which is a second GET of that slip URL.
+// (detected afterwards and signed in again), and sessionBound requests are not replayed after renewed sign-in.
 
 const EREG = "e-registration";
 const EPAY = "e-payment";

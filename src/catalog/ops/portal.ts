@@ -435,7 +435,7 @@ const calendarOp: Operation<CalendarArgs> = {
 
 **Reading it**
 
-- Multi-day events are one event per day with "(DayN)"; DayN counts calendar days, weekends included. \`final[1]\` is the last exam day (end of the semester's exams). The last day of classes is never published: it is the Friday before finals (or use \`portal.timetable\`).
+- Multi-day events are one event per day with "(DayN)"; DayN counts calendar days, weekends included. \`final[1]\` is the last exam day (end of the semester's exams). Do not infer the last day of classes from finals. Check the faculty academic calendar because makeup days can intervene.
 - The labels are hand-typed and inconsistent (Buddhist years like 3/2567, typos like "Final Exam12/2024", missing "Class Begin" for some terms, e.g. 1/2026, whose classes began 2026-08-03). \`classesBegin: null\` means no such event, not that the term has no start.
 - \`academic\` mixes academic dates and social events; only \`label\` identifies exams and term dates. Exam **rooms and seats** are not here (Student Information exam schedule).
 - Registration windows stopped being published here after 3/2024; use e-Registration or the public academic calendar.

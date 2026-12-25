@@ -6,7 +6,7 @@ import type { MoodleCaller } from "../moodle/gateway.ts";
 import type { Page } from "../auth/sso.ts";
 import { courseCode } from "./course.ts";
 import { clean, hasClass, monthIndex } from "./html.ts";
-import { semesterLabel } from "./semester.ts";
+import { newestSemester, semesterLabel } from "./semester.ts";
 import type { Operation } from "./types.ts";
 
 // MyCourses operations that Moodle's web-service functions do not answer directly: the
@@ -168,7 +168,7 @@ export async function getAttendance(
   });
   if (credit.length === 0) throw new AttendanceError("MyCourses lists no in-progress credit courses (shortnames like 691_ITCS214).");
   // The teaching semester is the newest NNN_ prefix among in-progress courses.
-  const semester = credit.map((c) => c.semester).sort().at(-1)!;
+  const semester = newestSemester(credit.map((c) => c.semester))!;
   let selected = credit.filter((c) => c.semester === semester);
   if (input.course) {
     const want = courseCode(input.course);
@@ -269,7 +269,7 @@ export function courseRows(classification: string, courses: EnrolledCourse[]): C
       siteSpace: !m,
     };
   });
-  const newest = rows.flatMap((r) => (r.semester ? [r.semester.code] : [])).sort().at(-1);
+  const newest = newestSemester(rows.flatMap((r) => (r.semester ? [r.semester.code] : [])));
   return { classification, newestSemester: newest ? { code: newest, label: semesterLabel(newest) } : null, courses: rows };
 }
 

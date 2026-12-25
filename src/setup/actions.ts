@@ -97,6 +97,9 @@ export async function testAndSaveAccount(
         // navigate, not signIn: signIn accepts whatever page the service ends on, including its error pages.
         const page = await session.navigate(service, session.service(service).signInUrl);
         if (page.status >= 400) throw new Error(`The service answered HTTP ${page.status}.`);
+        if (session.service(service).isSignedOutPage?.(page)) {
+          throw new Error("The service returned its sign-in page. The account could not be verified.");
+        }
         signedIn++;
         onEvent({ type: "service", service, status: "signed-in" });
       } catch (e) {

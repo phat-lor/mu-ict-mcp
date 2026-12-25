@@ -19,18 +19,22 @@ const osKeyring: Keyring = (username) => new Entry(KEYRING_SERVICE, username);
  * Secret Service); fall back to a user-only JSON file when the store is unavailable.
  */
 export async function savePassword(username: string, password: string, keyring = osKeyring): Promise<SavedPassword> {
-  let keyringError: string;
   try {
     const entry = keyring(username);
     entry.setPassword(password);
     if (entry.getPassword() !== password) throw new Error("the stored password did not read back");
-    await rm(CREDENTIALS_FILE, { force: true });
-    return { store: "keyring" };
   } catch (e) {
-    keyringError = e instanceof Error ? e.message : String(e);
+    const keyringError = e instanceof Error ? e.message : String(e);
+    await writePrivateFile(CREDENTIALS_FILE, JSON.stringify({ username, password }) + "\n");
+    return { store: "file", keyringError };
   }
-  await writePrivateFile(CREDENTIALS_FILE, JSON.stringify({ username, password }) + "\n");
-  return { store: "file", keyringError };
+  // Cleanup is independent of keyring availability. Never fall back on a cleanup error.
+  try {
+    await rm(CREDENTIALS_FILE, { force: true });
+  } catch (cause) {
+    throw new Error("Password stored in the keyring but could not remove previous credential file. Check the setup directory.", { cause });
+  }
+  return { store: "keyring" };
 }
 
 /**

@@ -612,7 +612,7 @@ export function parseActivities(doc: Document): ActivitiesOutput {
   return {
     summary,
     total: { count: zero(text(byId(doc, `${S}lbSum_Act`))), hours: zero(text(byId(doc, `${S}lbSum_Hours`))) },
-    required: gridRows(doc, "body_gwActTypeRequire").map((cells, i) => {
+    required: gridRows(doc, "body_gwActTypeRequire").map((_, i) => {
       const f = (field: string) => text(byId(doc, `${Q}${field}_${i}`));
       return { no: no(f("No")), date: dmyIso(f("Date")), activity: f("Activity"), organiser: f("Organised"), role: f("Role"), hours: num(f("Hour")) };
     }),
